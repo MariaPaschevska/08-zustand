@@ -1,32 +1,20 @@
 "use client";
 
 import { useActionState } from "react";
+import type { ChangeEvent, FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import * as Yup from "yup";
 import { createNote } from "@/lib/api";
+import { useNoteStore } from "@/lib/store/noteStore";
 import { NOTE_TAGS } from "@/types/note";
 import css from "./NoteForm.module.css";
 
 const NOTES_PATH = "/notes/filter/all";
 
-interface NoteFormValues {
-  title: string;
-  content: string;
-  tag: string;
-}
-
-interface NoteFormState {
-  values: NoteFormValues;
-  errors: Partial<Record<keyof NoteFormValues | "form", string>>;
-  attempt: number;
-}
-
-const initialState: NoteFormState = {
-  values: { title: "", content: "", tag: "Todo" },
-  errors: {},
-  attempt: 0,
-};
+type NoteFormErrors = Partial<
+  Record<"title" | "content" | "tag" | "form", string>
+>;
 
 const validationSchema = Yup.object({
   title: Yup.string()
@@ -39,14 +27,14 @@ const validationSchema = Yup.object({
   tag: Yup.string().oneOf(NOTE_TAGS, "Invalid tag").required("Tag is required"),
 });
 
-const getErrors = (error: unknown): NoteFormState["errors"] => {
+const getErrors = (error: unknown): NoteFormErrors => {
   if (!(error instanceof Yup.ValidationError)) {
     return { form: "Could not create the note. Please try again." };
   }
 
-  const errors: NoteFormState["errors"] = {};
+  const errors: NoteFormErrors = {};
   for (const { path, message } of error.inner) {
-    const field = path as keyof NoteFormValues;
+    const field = path as keyof NoteFormErrors;
     errors[field] ??= message;
   }
   return errors;
@@ -55,6 +43,7 @@ const getErrors = (error: unknown): NoteFormState["errors"] => {
 export default function NoteForm() {
   const router = useRouter();
   const queryClient = useQueryClient();
+  const { draft, setDraft, clearDraft } = useNoteStore();
 
   const { mutateAsync } = useMutation({
     mutationFn: createNote,
@@ -63,44 +52,51 @@ export default function NoteForm() {
     },
   });
 
-  const submitNote = async (
-    prevState: NoteFormState,
-    formData: FormData,
-  ): Promise<NoteFormState> => {
-    const values: NoteFormValues = {
-      title: String(formData.get("title") ?? ""),
-      content: String(formData.get("content") ?? ""),
-      tag: String(formData.get("tag") ?? ""),
-    };
-
-    try {
-      const newNote = await validationSchema.validate(values, {
-        abortEarly: false,
-      });
-      await mutateAsync(newNote);
-    } catch (error) {
-      return {
-        values,
-        errors: getErrors(error),
-        attempt: prevState.attempt + 1,
-      };
+  const goBack = () => {
+    // There is no previous route when the page was opened in a new tab.
+    if (window.history.length > 1) {
+      router.back();
+    } else {
+      router.push(NOTES_PATH);
     }
-
-    router.push(NOTES_PATH);
-    return initialState;
   };
 
-  // React resets the form after an action, so on failure the entered values
-  // are returned in the state and used as the new default values.
-  const [{ values, errors, attempt }, formAction, isPending] = useActionState(
-    submitNote,
-    initialState,
-  );
+  const submitNote = async (
+    _prevErrors: NoteFormErrors,
+    formData: FormData,
+  ): Promise<NoteFormErrors> => {
+    try {
+      const newNote = await validationSchema.validate(
+        Object.fromEntries(formData),
+        { abortEarly: false },
+      );
+      await mutateAsync(newNote);
+    } catch (error) {
+      return getErrors(error);
+    }
 
-  const handleCancel = () => router.push(NOTES_PATH);
+    clearDraft();
+    goBack();
+    return {};
+  };
+
+  const [errors, formAction, isPending] = useActionState(submitNote, {});
+
+  const handleChange = (
+    event: ChangeEvent<
+      HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
+    >,
+  ) => {
+    setDraft({ ...draft, [event.target.name]: event.target.value });
+  };
+
+  // React resets the form after an action. The fields are controlled by the
+  // draft, so the reset would only make the select differ from it.
+  const handleReset = (event: FormEvent<HTMLFormElement>) =>
+    event.preventDefault();
 
   return (
-    <form className={css.form}>
+    <form className={css.form} onReset={handleReset}>
       <div className={css.formGroup}>
         <label htmlFor="title">Title</label>
         <input
@@ -108,7 +104,8 @@ export default function NoteForm() {
           type="text"
           name="title"
           className={css.input}
-          defaultValue={values.title}
+          value={draft.title}
+          onChange={handleChange}
         />
         {errors.title && <span className={css.error}>{errors.title}</span>}
       </div>
@@ -120,20 +117,20 @@ export default function NoteForm() {
           name="content"
           rows={8}
           className={css.textarea}
-          defaultValue={values.content}
+          value={draft.content}
+          onChange={handleChange}
         />
         {errors.content && <span className={css.error}>{errors.content}</span>}
       </div>
 
       <div className={css.formGroup}>
         <label htmlFor="tag">Tag</label>
-        {/* A select applies a new defaultValue only when it is remounted. */}
         <select
-          key={attempt}
           id="tag"
           name="tag"
           className={css.select}
-          defaultValue={values.tag}
+          value={draft.tag}
+          onChange={handleChange}
         >
           {NOTE_TAGS.map((tag) => (
             <option key={tag} value={tag}>
@@ -147,11 +144,7 @@ export default function NoteForm() {
       {errors.form && <span className={css.error}>{errors.form}</span>}
 
       <div className={css.actions}>
-        <button
-          type="button"
-          className={css.cancelButton}
-          onClick={handleCancel}
-        >
+        <button type="button" className={css.cancelButton} onClick={goBack}>
           Cancel
         </button>
         <button
