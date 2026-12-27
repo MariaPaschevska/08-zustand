@@ -3,11 +3,16 @@ import {
   HydrationBoundary,
   dehydrate,
 } from "@tanstack/react-query";
-import { fetchNoteById } from "@/lib/api";
+import { getNote, getNoteMetadata } from "@/lib/metadata";
 import NotePreviewClient from "./NotePreview.client";
 
 type Props = {
   params: Promise<{ id: string }>;
+};
+
+export const generateMetadata = async ({ params }: Props) => {
+  const { id } = await params;
+  return getNoteMetadata(id);
 };
 
 const NotePreview = async ({ params }: Props) => {
@@ -16,7 +21,7 @@ const NotePreview = async ({ params }: Props) => {
 
   await queryClient.prefetchQuery({
     queryKey: ["note", id],
-    queryFn: () => fetchNoteById(id),
+    queryFn: () => getNote(id),
   });
 
   return (
